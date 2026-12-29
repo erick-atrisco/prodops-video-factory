@@ -1,0 +1,28 @@
+{
+  "title": "aws_vpc_nightclub",
+  "voice": "en-US-AndrewNeural",
+  "style": "shot on ARRI Alexa, 35mm anamorphic lens, moody teal and amber lighting, shallow depth of field, ultra-crisp textures, photorealistic, subtle 35mm film grain",
+  "negative": "blurry, deformed, watermark, text, letters, words, extra limbs, cartoon, low quality",
+  "scenes": [
+    {
+      "caption": "AWS VPC = A NIGHTCLUB",
+      "voice_line": "Think of an A W S VPC like a VIP nightclub. Your entire cloud network runs inside these four walls.",
+      "visual": "dramatic wide shot of an exclusive futuristic nightclub exterior at night, glowing teal and amber light spilling onto wet city pavement, velvet ropes at the entrance"
+    },
+    {
+      "caption": "PUBLIC SUBNET = THE LOBBY",
+      "voice_line": "The public subnet is the front lobby. Traffic from the internet walks straight in through the Internet Gateway.",
+      "visual": "sleek modern nightclub front lobby with moody blue ambient lighting, glass entrance doors open to the night street, dramatic cinematic depth"
+    },
+    {
+      "caption": "PRIVATE SUBNET = THE VAULT",
+      "voice_line": "The private subnet is the back vault holding your databases. Zero direct access from the street.",
+      "visual": "heavy reinforced steel vault room inside a dark high-tech data center, glowing server racks with subtle amber and green status LEDs, atmospheric fog"
+    },
+    {
+      "caption": "NAT GATEWAY = ONE-WAY EXIT",
+      "voice_line": "Need software updates in the vault? A NAT Gateway lets servers reach out, without letting strangers walk back in.",
+      "visual": "imposing bouncer in a dark tailored coat standing at a backlit one-way metal service door in a moody alley, holding the door shut from outside"
+    }
+  ]
+}

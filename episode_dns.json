@@ -1,0 +1,78 @@
+{
+  "title": "dns_20ms",
+  "rate": 185,
+  "style": "shot on ARRI Alexa, 35mm anamorphic lens, moody teal and amber lighting, shallow depth of field, ultra-crisp textures, photorealistic, subtle 35mm film grain",
+  "negative": "blurry, deformed, watermark, text, letters, words, extra limbs, cartoon, low quality, signage, typography, logo, numbers",
+  "scenes": [
+    {
+      "caption": "A MISSING ADDRESS",
+      "voice_line": "You typed a name. Your computer has no address.",
+      "visual": "a single glowing fiber optic cable ending abruptly in mid-air above a dark abyss, sparks of teal light scattering from the severed tip, macro"
+    },
+    {
+      "caption": "DNS FINDS THE IP",
+      "voice_line": "D N S is what turns that name into an I P address.",
+      "visual": "3D cutaway of a colossal crystalline switching tower, one amber light beam entering and splitting into precise teal pathways"
+    },
+    {
+      "caption": "BROWSER CHECKS CACHE",
+      "voice_line": "First, your browser checks its memory for an answer.",
+      "visual": "macro cutaway of a translucent glass chip with tiny glowing memory cells arranged like drawers, one cell lit amber"
+    },
+    {
+      "caption": "THEN THE SYSTEM",
+      "voice_line": "Nothing there? Then it asks your operating system.",
+      "visual": "exploded isometric view of layered translucent circuit boards floating apart, a teal pulse dropping down through the layers"
+    },
+    {
+      "caption": "CALL THE RESOLVER",
+      "voice_line": "Still nothing, so a D N S resolver takes over.",
+      "visual": "a sleek solitary relay station on a dark platform, a bright amber signal arriving along one illuminated conduit, architectural cutaway"
+    },
+    {
+      "caption": "ASK THE ROOT",
+      "voice_line": "On a cold lookup, it starts at the very top.",
+      "visual": "monumental underground vault shaped like the base of a giant glowing tree of light, teal roots branching outward, cross-section view"
+    },
+    {
+      "caption": "ROOT POINTS ONWARD",
+      "voice_line": "Root doesn't know the address, but knows who's next.",
+      "visual": "a massive circular junction hub seen from above, one amber pathway lighting up among many dark corridors"
+    },
+    {
+      "caption": "THE DOT COM SERVERS",
+      "voice_line": "It points to the servers that handle every dot com.",
+      "visual": "vast symmetrical hall of tall glass server monoliths in deep perspective, a single monolith glowing bright amber"
+    },
+    {
+      "caption": "FIND THE AUTHORITY",
+      "voice_line": "Those name the authoritative server for your domain.",
+      "visual": "a narrow illuminated bridge leading to one isolated glowing server pillar in a dark cavern, cutaway architecture"
+    },
+    {
+      "caption": "GOT THE ADDRESS",
+      "voice_line": "That server holds the record, and returns the address.",
+      "visual": "close-up of a luminous amber crystal key emerging from an opening precision mechanism in a teal lit server core"
+    },
+    {
+      "caption": "CACHED FOR LATER",
+      "voice_line": "The resolver saves a copy, ready for the next person.",
+      "visual": "macro of a glass capsule holding a glowing amber orb, a ring of light segments around it slowly going dark, clockwork cutaway"
+    },
+    {
+      "caption": "ANYCAST KEEPS IT CLOSE",
+      "voice_line": "Anycast routing quietly steers you to a nearby server.",
+      "visual": "miniature dark globe with many identical glowing teal relay towers, a short bright amber arc connecting to the closest one"
+    },
+    {
+      "caption": "ABOUT TWENTY MILLISECONDS",
+      "voice_line": "Often, the whole chase takes about twenty milliseconds.",
+      "visual": "extreme long exposure of a single streak of amber light racing through a transparent teal tunnel, motion trails"
+    },
+    {
+      "caption": "YOUR PAGE LOADS",
+      "voice_line": "Your browser connects, and the page finally appears.",
+      "visual": "a dark monitor bursting to life with abstract glowing geometric panels assembling in mid-air, warm amber light on a desk"
+    }
+  ]
+}
