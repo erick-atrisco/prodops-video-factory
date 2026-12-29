@@ -1,4 +1,4 @@
-import json, math, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import hashlib, json, math, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 COMFY_URL = "http://razer-laptop:8188"
@@ -25,6 +25,10 @@ ACCENTS = ["#00E5FF", "#FFD500"]
 CAP_Y = int(1920 * 0.72)
 CAP_MAX_W = 880  # clear of TikTok's right-hand button rail
 STROKE = 3
+POSES = ["explain", "point", "alert", "smug"]
+MASCOT_MAX = (300, 360)  # width, height
+MASCOT_RIGHT, MASCOT_BOTTOM = 930, 1290  # left of TikTok's button rail, just above the captions
+MASCOT_PAD = 40  # room for the drop shadow
 MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right"]
 STOPWORDS = set("a an and are as at be but by for from has have if in is it its of on or so that the then this to was which who with you your".split())
 
@@ -48,11 +52,12 @@ def split_clause(toks):
         return min(options, key=lambda o: o[0])
     return best(toks)[1]
 
-def caption_chunks(line, speech_len):
+def caption_chunks(line, speech_len, hook=False):
     """Split narration into 2-3 word chunks with start/end times relative to the speech."""
     # "D N S" is spelled out for the voice but shown as "DNS". Timing follows the spoken form.
     tokens = []
-    for m in re.finditer(r"(?:\b[A-Z] )+[A-Z]\b\S*|\S+", line):
+    # "Any cast" is likewise spelled for the voice and shown as "Anycast".
+    for m in re.finditer(r"(?:\b[A-Z] )+[A-Z]\b\S*|\b[Aa]ny cast\b\S*|\S+", line):
         spoken = m.group()
         shown = spoken.replace(" ", "")
         pause = 4 if shown[-1] in ".?!" else 2 if shown[-1] in ",:;" else 0
@@ -63,7 +68,8 @@ def caption_chunks(line, speech_len):
     for n, tok in enumerate(tokens):
         clause.append(tok)
         if n == len(tokens) - 1 or (tok[2] and not (len(clause) == 1 and tok[2] == 2)):
-            chunks += split_clause(clause)
+            # A short opening sentence of the hook stays on screen as one caption.
+            chunks += [clause] if hook and not chunks and len(clause) <= 4 else split_clause(clause)
             clause = []
 
     # say gives no word timestamps, so share the speech time by length, with extra for pauses.
@@ -112,21 +118,56 @@ def duration(path):
 def ffmpeg(*a):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *a], check=True)
 
-def narrate(line, out_dir, idx):
-    """TTS, then trim the silence say leaves at both ends so cuts stay tight and captions line up."""
-    aiff = os.path.join(out_dir, f"scene_{idx:02d}.aiff")
+def narrate(scene, out_dir, idx):
+    """Recorded voice_file or TTS, with the silence at both ends trimmed so cuts stay tight and captions line up."""
     wav = os.path.join(out_dir, f"scene_{idx:02d}.wav")
-    rate = str(ep.get("rate", 185))
-    r = subprocess.run(["say", "-v", "Daniel (Enhanced)", "-r", rate, "-o", aiff, line])
-    if r.returncode != 0:
-        subprocess.run(["say", "-v", "Daniel", "-r", rate, "-o", aiff, line], check=True)
-    trim = "silenceremove=start_periods=1:start_threshold=-50dB"
-    ffmpeg("-i", aiff, "-af", f"aresample=48000,{trim},areverse,{trim},areverse", wav)
+    recorded = scene.get("voice_file")
+    if recorded:
+        src = os.path.join(os.path.dirname(os.path.abspath(ep_file)), os.path.expanduser(recorded))
+        if not os.path.exists(src):
+            sys.exit(f"scene {idx}: voice_file not found: {src}")
+        # Mics have a higher noise floor than TTS, and each take is leveled so it sits with the other scenes.
+        threshold, level = "-40dB", f",{LOUDNORM},aresample=48000"
+    else:
+        src = os.path.join(out_dir, f"scene_{idx:02d}.aiff")
+        rate = str(ep.get("rate", 185))
+        r = subprocess.run(["say", "-v", "Daniel (Enhanced)", "-r", rate, "-o", src, scene["voice_line"]])
+        if r.returncode != 0:
+            subprocess.run(["say", "-v", "Daniel", "-r", rate, "-o", src, scene["voice_line"]], check=True)
+        threshold, level = "-50dB", ""
+    trim = f"silenceremove=start_periods=1:start_threshold={threshold}"
+    ffmpeg("-i", src, "-af", f"aresample=48000,{trim},areverse,{trim},areverse{level}", "-ac", "1", wav)
     return wav
+
+def mascot_path(scene, idx):
+    pose = scene.get("mascot")
+    if not pose:
+        return None
+    if pose not in POSES:
+        sys.exit(f"scene {idx}: unknown mascot {pose!r}, expected one of {POSES}")
+    path = os.path.join("assets", "mascot", f"{pose}.png")
+    if not os.path.exists(path):
+        print(f"scene {idx}: {path} missing, no mascot (run make_mascot.py)")
+        return None
+    return path
+
+def make_mascot_sprite(src, out_path):
+    """Scale the pose and bake in a soft drop shadow. Returns the character's size without padding."""
+    img = Image.open(src).convert("RGBA")
+    scale = min(MASCOT_MAX[0] / img.width, MASCOT_MAX[1] / img.height)
+    img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+    canvas = Image.new("RGBA", (img.width + 2 * MASCOT_PAD, img.height + 2 * MASCOT_PAD), (0, 0, 0, 0))
+    shade = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    shade.putalpha(img.getchannel("A").point(lambda a: round(a * 0.65)))
+    canvas.paste(shade, (MASCOT_PAD + 8, MASCOT_PAD + 14))
+    canvas = canvas.filter(ImageFilter.GaussianBlur(11))
+    canvas.alpha_composite(img, (MASCOT_PAD, MASCOT_PAD))
+    canvas.save(out_path)
+    return img.size
 
 def plan(i, s, out_dir):
     """Everything about a scene's timing and motion, shared by the dry run and the real render."""
-    wav = narrate(s["voice_line"], out_dir, i)
+    wav = narrate(s, out_dir, i)
     speech = duration(wav)
     # Scene 1 has no lead-in: the hook starts immediately.
     lead = XFADE if i > 1 else 0
@@ -134,11 +175,11 @@ def plan(i, s, out_dir):
     motion = s.get("motion", MOTIONS[(i - 1) % len(MOTIONS)])
     if motion not in MOTIONS:
         sys.exit(f"scene {i}: unknown motion {motion!r}, expected one of {MOTIONS}")
-    chunks = caption_chunks(s["voice_line"], speech)
+    chunks = caption_chunks(s["voice_line"], speech, hook=i == 1)
     # Captions cover the whole clip: first from frame 0, last until the cut.
     timed = [(w, 0 if n == 0 else lead + a, frames / FPS if n == len(chunks) - 1 else lead + b)
              for n, (w, a, b) in enumerate(chunks)]
-    return {"wav": wav, "lead": lead, "frames": frames, "dur": frames / FPS, "motion": motion, "chunks": timed}
+    return {"wav": wav, "speech": speech, "mascot": mascot_path(s, i), "lead": lead, "frames": frames, "dur": frames / FPS, "motion": motion, "chunks": timed}
 
 def camera(motion, frames):
     p = f"on/{max(frames - 1, 1)}"
@@ -171,14 +212,20 @@ def dry_run():
     total = sum(p["dur"] for p in plans) - XFADE * (len(plans) - 1)
     for i, p in enumerate(plans, 1):
         shown = p["dur"] - (XFADE if i < len(plans) else 0)
-        cached = "cached" if os.path.exists(os.path.join(work, f"scene_{i:02d}.png")) else "to render"
-        print(f"{i:02d} {shown:4.2f}s {p['motion']:9} image {cached:9} | " + " / ".join(" ".join(w) for w, _, _ in p["chunks"]))
+        cached = "cached" if os.path.exists(image_path(ep["scenes"][i - 1])) else "to render"
+        print(f"{i:02d} {shown:4.2f}s {p['motion']:9} image {cached:9} {ep['scenes'][i - 1].get('mascot', '-'):7} {'mic' if ep['scenes'][i - 1].get('voice_file') else 'tts'} | " + " / ".join(" ".join(w) for w, _, _ in p["chunks"]))
     spans = [b - a for p in plans for _, a, b in p["chunks"]]
     print(f"\n{len(plans)} scenes, {total:.1f}s total, {len(spans)} captions ({min(spans):.2f}-{max(spans):.2f}s, mean {sum(spans) / len(spans):.2f}s)")
     check_comfy()
 
-def render_image(prompt, neg, idx):
-    local_png = os.path.join(work, f"scene_{idx:02d}.png")
+def image_path(scene):
+    """Cache name from the prompt, so inserted or reordered scenes can't pick up another scene's picture."""
+    key = hashlib.sha1(f"{scene['visual']}, {ep['style']}\n{ep['negative']}".encode()).hexdigest()[:12]
+    return os.path.join(work, f"img_{key}.png")
+
+def render_image(scene, idx):
+    local_png = image_path(scene)
+    prompt, neg = f"{scene['visual']}, {ep['style']}", ep["negative"]
     if os.path.exists(local_png):
         return local_png
     wf = {
@@ -214,12 +261,15 @@ for i, s in enumerate(ep["scenes"], 1):
     print(f"[{i}/{len(ep['scenes'])}] Daniel TTS + scene render...", flush=True)
     p = plan(i, s, work)
     frames, dur = p["frames"], p["dur"]
-    png = render_image(f"{s['visual']}, {ep['style']}", ep["negative"], i)
+    png = render_image(s, i)
 
     # "highlight" (or else "caption") names the words worth coloring.
     keys = {bare(w) for w in s.get("highlight", s.get("caption", "")).split()} - {""}
     keys = {k for k in keys if k.lower() not in STOPWORDS}
     inputs, overlays, last = ["-i", png], [], "bg"
+    if p["mascot"]:
+        sprite = os.path.join(work, f"mascot_{i:02d}.png")
+        w, h = make_mascot_sprite(p["mascot"], sprite)
     for n, (words, start, end) in enumerate(p["chunks"], 1):
         cap_png = os.path.join(work, f"cap_{i:02d}_{n:02d}.png")
         make_caption_png(words, cap_png, ACCENTS[(i - 1) % len(ACCENTS)], keys)
@@ -229,6 +279,16 @@ for i, s in enumerate(ep["scenes"], 1):
             f"[{last}][c{n}]overlay=0:0:format=yuv444:enable='gte(t,{start:.4f})*lt(t,{end:.4f})'[o{n}]")
         last = f"o{n}"
     inputs += ["-i", p["wav"]]
+    if p["mascot"]:
+        # Goes under the captions. Bobs only while the voice is talking.
+        inputs += ["-i", sprite]
+        talking = f"between(t,{p['lead']:.4f},{p['lead'] + p['speech']:.4f})"
+        x, y = MASCOT_RIGHT - w - MASCOT_PAD, MASCOT_BOTTOM - h - MASCOT_PAD
+        m = len(p["chunks"]) + 2
+        overlays.insert(0,
+            f"[{m}:v]scale={TO_709},format=yuva444p[mascot];"
+            f"[bg][mascot]overlay=x={x}:y='{y}+9*sin(2*PI*2.4*(t-{p['lead']:.4f}))*{talking}':format=yuv444[bgm]")
+        overlays[1:] = [o.replace("[bg][c1]", "[bgm][c1]") for o in overlays[1:]]
 
     clip = os.path.join(work, f"scene_{i:02d}.mkv")
     fc = ";".join([

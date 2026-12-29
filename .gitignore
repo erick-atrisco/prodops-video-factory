@@ -13,3 +13,5 @@ __pycache__/
 *.m4a
 *.jpg
 *.jpeg
+# the mascot poses are source assets
+!assets/mascot/*.png

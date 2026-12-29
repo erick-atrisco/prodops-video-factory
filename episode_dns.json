@@ -6,11 +6,13 @@
   "scenes": [
     {
       "caption": "A MISSING ADDRESS",
+      "mascot": "alert",
       "voice_line": "You typed a name. Your computer has no address.",
       "visual": "a single glowing fiber optic cable ending abruptly in mid-air above a dark abyss, sparks of teal light scattering from the severed tip, macro"
     },
     {
       "caption": "DNS FINDS THE IP",
+      "mascot": "explain",
       "voice_line": "D N S is what turns that name into an I P address.",
       "visual": "3D cutaway of a colossal crystalline switching tower, one amber light beam entering and splitting into precise teal pathways"
     },
@@ -61,7 +63,7 @@
     },
     {
       "caption": "ANYCAST KEEPS IT CLOSE",
-      "voice_line": "Anycast routing quietly steers you to a nearby server.",
+      "voice_line": "Any cast routing quietly steers you to a nearby server.",
       "visual": "miniature dark globe with many identical glowing teal relay towers, a short bright amber arc connecting to the closest one"
     },
     {
@@ -73,6 +75,35 @@
       "caption": "YOUR PAGE LOADS",
       "voice_line": "Your browser connects, and the page finally appears.",
       "visual": "a dark monitor bursting to life with abstract glowing geometric panels assembling in mid-air, warm amber light on a desk"
+    },
+    {
+      "caption": "EVERY ANSWER EXPIRES",
+      "mascot": "point",
+      "voice_line": "But every answer carries a timer, its T T L.",
+      "visual": "a single glass hourglass holding glowing amber sand, standing on a dark server core, macro"
+    },
+    {
+      "caption": "OLD ANSWERS LINGER",
+      "voice_line": "Until it runs out, caches can repeat the old address.",
+      "visual": "a row of dim glass capsules in a dark archive, each still holding a faded amber glow, deep perspective"
+    },
+    {
+      "caption": "THE TWIST",
+      "mascot": "alert",
+      "voice_line": "So move your server, and users may hit the old one.",
+      "visual": "a dead unplugged server tower in a dark aisle while a bright amber light trail still rushes straight into it"
+    },
+    {
+      "caption": "LOWER IT FIRST",
+      "mascot": "explain",
+      "voice_line": "Lower that timer well before you ever migrate.",
+      "visual": "close-up of an engineer's hand turning a precision brass dial on a dark console, teal light"
+    },
+    {
+      "caption": "CHECK DNS FIRST",
+      "mascot": "smug",
+      "voice_line": "Site vanished after a move? Check D N S first.",
+      "visual": "a lone glowing teal lighthouse beam cutting across a dark field of server racks, wide shot"
     }
   ]
 }
