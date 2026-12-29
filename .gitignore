@@ -6,3 +6,10 @@ __pycache__/
 *.mp3
 *.png
 .DS_Store
+*.mov
+*.mkv
+*.wav
+*.aiff
+*.m4a
+*.jpg
+*.jpeg
