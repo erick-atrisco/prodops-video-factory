@@ -1,7 +1,14 @@
-import hashlib, json, math, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import glob, hashlib, json, math, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import diagram
+
 COMFY_URL = "http://razer-laptop:8188"
+CHECKPOINT = "juggernautXL_v9.safetensors"
+RENDER_SIZE = (768, 1280)
+# The settings every picture was made with before the cache key covered them; see legacy_image().
+LEGACY_CHECKPOINT, LEGACY_SIZE = "juggernautXL_v9.safetensors", (768, 1280)
+CACHE_DIR = os.path.join("build", "cache")  # shared by all episodes, so identical scenes render once
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 DRY_RUN = "--dry-run" in sys.argv
 ep_file = args[0] if args else "episode.json"
@@ -118,6 +125,19 @@ def duration(path):
 def ffmpeg(*a):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *a], check=True)
 
+def pipe_frames(drawing, frames, encode):
+    """Feed diagram frames to ffmpeg as they are drawn, so nothing large is written to disk."""
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", *encode]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    try:
+        for n in range(frames):
+            proc.stdin.write(drawing.frame(n / FPS).tobytes())
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass  # ffmpeg has already reported why; the exit code below fails the run
+    if proc.wait():
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
 def narrate(scene, out_dir, idx):
     """Recorded voice_file or TTS, with the silence at both ends trimmed so cuts stay tight and captions line up."""
     wav = os.path.join(out_dir, f"scene_{idx:02d}.wav")
@@ -165,8 +185,19 @@ def make_mascot_sprite(src, out_path):
     canvas.save(out_path)
     return img.size
 
+def scene_type(scene, idx):
+    kind = scene.get("type", "image")
+    if kind not in ("image", "diagram"):
+        sys.exit(f"scene {idx}: unknown type {kind!r}, expected 'image' or 'diagram'")
+    if kind == "diagram":
+        error = diagram.validate(scene.get("diagram"), f"scene {idx}")
+        if error:
+            sys.exit(error)
+    return kind
+
 def plan(i, s, out_dir):
     """Everything about a scene's timing and motion, shared by the dry run and the real render."""
+    kind = scene_type(s, i)
     wav = narrate(s, out_dir, i)
     speech = duration(wav)
     # Scene 1 has no lead-in: the hook starts immediately.
@@ -175,11 +206,13 @@ def plan(i, s, out_dir):
     motion = s.get("motion", MOTIONS[(i - 1) % len(MOTIONS)])
     if motion not in MOTIONS:
         sys.exit(f"scene {i}: unknown motion {motion!r}, expected one of {MOTIONS}")
+    if kind == "diagram":
+        motion = "diagram"  # no camera move: it would crop and soften the labels
     chunks = caption_chunks(s["voice_line"], speech, hook=i == 1)
     # Captions cover the whole clip: first from frame 0, last until the cut.
     timed = [(w, 0 if n == 0 else lead + a, frames / FPS if n == len(chunks) - 1 else lead + b)
              for n, (w, a, b) in enumerate(chunks)]
-    return {"wav": wav, "speech": speech, "mascot": mascot_path(s, i), "lead": lead, "frames": frames, "dur": frames / FPS, "motion": motion, "chunks": timed}
+    return {"type": kind, "wav": wav, "speech": speech, "mascot": mascot_path(s, i), "lead": lead, "frames": frames, "dur": frames / FPS, "motion": motion, "chunks": timed}
 
 def camera(motion, frames):
     p = f"on/{max(frames - 1, 1)}"
@@ -201,7 +234,7 @@ def check_comfy():
     try:
         url = f"{COMFY_URL}/object_info/CheckpointLoaderSimple"
         info = json.loads(urllib.request.urlopen(url, timeout=8).read())
-        found = "juggernautXL_v9.safetensors" in info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+        found = CHECKPOINT in info["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
         print(f"ComfyUI: reachable, checkpoint {'found' if found else 'MISSING'}")
     except Exception as e:
         print(f"ComfyUI: NOT reachable ({e})")
@@ -210,31 +243,76 @@ def dry_run():
     with tempfile.TemporaryDirectory() as tmp:
         plans = [plan(i, s, tmp) for i, s in enumerate(ep["scenes"], 1)]
     total = sum(p["dur"] for p in plans) - XFADE * (len(plans) - 1)
-    for i, p in enumerate(plans, 1):
+    hits, misses, diagrams = 0, set(), 0
+    for i, (s, p) in enumerate(zip(ep["scenes"], plans), 1):
         shown = p["dur"] - (XFADE if i < len(plans) else 0)
-        cached = "cached" if os.path.exists(image_path(ep["scenes"][i - 1])) else "to render"
-        print(f"{i:02d} {shown:4.2f}s {p['motion']:9} image {cached:9} {ep['scenes'][i - 1].get('mascot', '-'):7} {'mic' if ep['scenes'][i - 1].get('voice_file') else 'tts'} | " + " / ".join(" ".join(w) for w, _, _ in p["chunks"]))
+        if p["type"] == "diagram":
+            diagrams += 1
+            spec = s["diagram"]
+            source = f"diagram {len(spec['nodes'])} nodes, {len(spec.get('hops', []))} hops"
+        else:
+            path = image_path(s)
+            key = os.path.basename(path)[4:-4]
+            if os.path.exists(path) or legacy_image(s):
+                hits += 1
+                source = f"cache HIT  {key}"
+            elif path in misses:
+                hits += 1
+                source = f"cache HIT  {key} (same as above)"
+            else:
+                misses.add(path)
+                source = f"cache MISS {key}"
+        print(f"{i:02d} {shown:4.2f}s {p['motion']:9} {source:28} {s.get('mascot', '-'):7} {'mic' if s.get('voice_file') else 'tts'} | " + " / ".join(" ".join(w) for w, _, _ in p["chunks"]))
     spans = [b - a for p in plans for _, a, b in p["chunks"]]
     print(f"\n{len(plans)} scenes, {total:.1f}s total, {len(spans)} captions ({min(spans):.2f}-{max(spans):.2f}s, mean {sum(spans) / len(spans):.2f}s)")
+    print(f"Images: {hits} cached, {len(misses)} to render on the GPU; {diagrams} diagram scenes (no GPU)")
     check_comfy()
 
+def image_prompt(scene):
+    """Everything that decides what the GPU draws for a scene."""
+    return {
+        "prompt": f"{scene['visual']}, {ep['style']}",
+        "negative": ep["negative"],
+        "seed": scene.get("seed"),  # None means a random seed on each fresh render
+        "checkpoint": CHECKPOINT,
+        "resolution": list(RENDER_SIZE),
+    }
+
 def image_path(scene):
-    """Cache name from the prompt, so inserted or reordered scenes can't pick up another scene's picture."""
+    """Content-addressed, so inserted or reordered scenes can't pick up another scene's picture."""
+    key = hashlib.sha256(json.dumps(image_prompt(scene), sort_keys=True).encode()).hexdigest()[:16]
+    return os.path.join(CACHE_DIR, f"img_{key}.png")
+
+def legacy_image(scene):
+    """A picture cached as build/<title>/img_<sha1>.png by the earlier scheme, if it still matches."""
+    if scene.get("seed") is not None or (CHECKPOINT, RENDER_SIZE) != (LEGACY_CHECKPOINT, LEGACY_SIZE):
+        return None
     key = hashlib.sha1(f"{scene['visual']}, {ep['style']}\n{ep['negative']}".encode()).hexdigest()[:12]
-    return os.path.join(work, f"img_{key}.png")
+    own = os.path.join(work, f"img_{key}.png")
+    if os.path.exists(own):
+        return own
+    others = glob.glob(os.path.join("build", "*", f"img_{key}.png"))
+    return max(others, key=os.path.getmtime) if others else None
 
 def render_image(scene, idx):
     local_png = image_path(scene)
-    prompt, neg = f"{scene['visual']}, {ep['style']}", ep["negative"]
     if os.path.exists(local_png):
         return local_png
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    old = legacy_image(scene)
+    if old:
+        # Moved, not copied, so deleting the cached file still forces a new take.
+        os.replace(old, local_png)
+        return local_png
+    p = image_prompt(scene)
+    seed = p["seed"] if p["seed"] is not None else random.randint(1, 2**31 - 1)
     wf = {
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "juggernautXL_v9.safetensors"}},
-        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 768, "height": 1280, "batch_size": 1}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 1]}},
-        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": neg, "clip": ["4", 1]}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": p["checkpoint"]}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": p["resolution"][0], "height": p["resolution"][1], "batch_size": 1}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": p["prompt"], "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": p["negative"], "clip": ["4", 1]}},
         "3": {"class_type": "KSampler", "inputs": {
-            "seed": random.randint(1, 2**31 - 1), "steps": 28, "cfg": 4.8,
+            "seed": seed, "steps": 28, "cfg": 4.8,
             "sampler_name": "dpmpp_2m_sde", "scheduler": "karras", "denoise": 1.0,
             "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0]
         }},
@@ -247,7 +325,8 @@ def render_image(scene, idx):
         hist = json.loads(urllib.request.urlopen(f"{COMFY_URL}/history/{pid}").read())
         if pid in hist and "outputs" in hist[pid]:
             fname = hist[pid]["outputs"]["9"]["images"][0]["filename"]
-            urllib.request.urlretrieve(f"{COMFY_URL}/view?filename={urllib.parse.quote(fname)}&type=output", local_png)
+            urllib.request.urlretrieve(f"{COMFY_URL}/view?filename={urllib.parse.quote(fname)}&type=output", local_png + ".part")
+            os.replace(local_png + ".part", local_png)  # an interrupted download must not look cached
             return local_png
         time.sleep(2)
 
@@ -261,12 +340,19 @@ for i, s in enumerate(ep["scenes"], 1):
     print(f"[{i}/{len(ep['scenes'])}] Daniel TTS + scene render...", flush=True)
     p = plan(i, s, work)
     frames, dur = p["frames"], p["dur"]
-    png = render_image(s, i)
+    if p["type"] == "diagram":
+        drawing = diagram.Diagram(s["diagram"], FONT, FONT_INDEX, p["lead"], p["speech"])
+        source = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1080x1920", "-r", str(FPS), "-i", "pipe:0"]
+        background = f"[0:v]scale={TO_709},format=yuv444p[bg]"
+    else:
+        source = ["-i", render_image(s, i)]
+        background = (f"[0:v]scale=2160:3840:force_original_aspect_ratio=increase:flags=lanczos:{TO_709},crop=2160:3840,format=yuv444p,"
+                      f"{camera(p['motion'], frames)},{GRADE}[bg]")
 
     # "highlight" (or else "caption") names the words worth coloring.
     keys = {bare(w) for w in s.get("highlight", s.get("caption", "")).split()} - {""}
     keys = {k for k in keys if k.lower() not in STOPWORDS}
-    inputs, overlays, last = ["-i", png], [], "bg"
+    inputs, overlays, last = source, [], "bg"
     if p["mascot"]:
         sprite = os.path.join(work, f"mascot_{i:02d}.png")
         w, h = make_mascot_sprite(p["mascot"], sprite)
@@ -292,15 +378,18 @@ for i, s in enumerate(ep["scenes"], 1):
 
     clip = os.path.join(work, f"scene_{i:02d}.mkv")
     fc = ";".join([
-        f"[0:v]scale=2160:3840:force_original_aspect_ratio=increase:flags=lanczos:{TO_709},crop=2160:3840,format=yuv444p,"
-        f"{camera(p['motion'], frames)},{GRADE}[bg]",
+        background,
         *overlays,
         f"[{last}]format=yuv420p,setsar=1[v]",
         f"[{len(p['chunks']) + 1}:a]adelay={round(p['lead'] * 1000)}:all=1,apad,atrim=duration={dur:.6f}[a]",
     ])
     # Lossless intermediate: the picture is only lossy-encoded once, in the final pass.
-    ffmpeg(*inputs, "-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-frames:v", str(frames),
-           "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-c:a", "pcm_s16le", clip)
+    encode = [*inputs, "-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-frames:v", str(frames),
+              "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-c:a", "pcm_s16le", clip]
+    if p["type"] == "diagram":
+        pipe_frames(drawing, frames, encode)
+    else:
+        ffmpeg(*encode)
     clips.append(clip)
     lengths.append(dur)
 

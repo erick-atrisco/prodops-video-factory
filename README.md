@@ -11,7 +11,8 @@ A local, zero-cost distributed video pipeline that turns declarative JSON script
 ## Features
 
 - **Declarative JSON episodes:** Define visual style bibles, scene prompts, voice lines, camera motion, and mascot poses in a single JSON file (`episode.json`, `episode_dns.json`).
-- **Idempotent asset caching:** Reuses already-rendered ComfyUI PNGs so caption, pacing, or audio tweaks re-encode in seconds without hitting the GPU.
+- **Content-addressed scene caching:** ComfyUI PNGs are cached by a hash of prompt, negative prompt, seed, checkpoint and resolution, so caption, pacing, or audio tweaks re-encode without hitting the GPU and only changed scenes re-render.
+- **Animated diagram scenes:** `"type": "diagram"` draws nodes, edges and labeled packet hops natively at 1080x1920 60fps (`episode_dns_diagrams.json`).
 - **Reusable mascot generator (`make_mascot.py`):** Generates consistent mascot poses via `#00FF00` latent initialization + Pillow chroma-key/despill into transparent RGBA PNGs (`assets/mascot/`).
 - **Dry-run verification:** Preview scene durations, motion assignments, and caption chunks before rendering (`--dry-run`).
 - **Optional background beat:** Drop any loopable track at `bg_beat.mp3` to auto-loop and mix under the narration.
@@ -41,6 +42,7 @@ python render.py episode_dns.json
 ## Project Structure
 
 - `render.py` — Main pipeline (TTS/audio, ComfyUI API client, Pillow captions/mascot compositing, FFmpeg assembly)
+- `diagram.py` — Pillow renderer for animated diagram scenes
 - `make_mascot.py` — ComfyUI + Pillow chroma-key mascot pose generator
 - `episode.json` / `episode_dns.json` — Declarative episode definitions
 - `CLAUDE.md` — Project architecture and episode authoring guidelines

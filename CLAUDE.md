@@ -3,12 +3,12 @@
 ## Pipeline
 - GPU Worker: ComfyUI on `http://razer-laptop:8188` (`juggernautXL_v9.safetensors`, RTX 2060 6GB, `--lowvram`).
 - Runner: `python3 render.py episode.json` (defaults to `episode.json`). Narrates with macOS `say`, renders 768x1280 frames on `razer-laptop`, and builds a 1080x1920 9:16 60fps MP4 with FFmpeg.
-- Flags: `--dry-run` prints scene timing, caption chunks, image cache status and ComfyUI reachability without rendering; `--no-open` skips opening the finished video.
+- Flags: `--dry-run` prints scene timing, caption chunks, image cache hits/misses, diagram scenes and ComfyUI reachability without rendering; `--no-open` skips opening the finished video.
 - Requires: macOS (`say`, `open`, system fonts), `ffmpeg`/`ffprobe`, Pillow (installed in `.venv/`).
 - Voice: `Daniel (Enhanced)`, falling back to `Daniel`.
 - Output: `build/<title>/<title>.mp4`.
 - Mascot: `python3 make_mascot.py` renders any missing `assets/mascot/<pose>.png` (raw renders are kept in `build/mascot/`).
-- Image cache: `build/<title>/img_<hash>.png`, keyed on `visual` + `style` + `negative`. Changing any of them re-renders; delete the file for a new take of the same prompt.
+- Image cache: `build/cache/img_<hash>.png`, shared by all episodes. The hash is SHA-256 of prompt (`visual` + `style`), `negative`, `seed`, checkpoint and resolution. Changing any of them re-renders only that scene; `--dry-run` prints each hash as HIT or MISS. Delete the file for a new take of the same prompt. Images from the older `build/<title>/img_<hash>.png` scheme are moved into the cache on the next render.
 
 ## Video Treatment (automatic)
 - Captions are generated from `voice_line` in 2–3 word chunks, one highlighted word each, alternating cyan/yellow by scene. Timing is estimated from text length.
@@ -19,10 +19,20 @@
 ## `episode.json` Fields
 - Top level: `title` (also the build folder name), `style`, `negative`, `scenes`; optional `rate` (`say` words per minute, default 185).
 - Per scene: `voice_line`, `visual` (`style` is appended to it); optional `motion` (one of the four above), `highlight` (words to color), `mascot`, `voice_file`.
+- Per scene, optional `seed` (integer): fixes the ComfyUI seed; change it for a new take. Without it each fresh render is random.
+- Per scene, optional `type`: `image` (default) or `diagram`.
 - `mascot`: `explain` | `point` | `alert` | `smug`. Drawn bottom-right above the captions with a drop shadow and talking bob. Use it on key scenes (hook, twist, ending), not every scene.
 - `voice_file`: path to your own WAV/MP3 take (relative to the episode file), used instead of TTS. It is silence-trimmed and leveled. Keep `voice_line` matching what you say, since captions come from it.
 - `caption` is **not drawn on screen**. It only picks highlight words when `highlight` is absent.
 - `voice` is ignored.
+
+## Diagram Scenes (`"type": "diagram"`)
+Drawn in Pillow (`diagram.py`), no GPU. `visual` and `motion` are not used. See `episode_dns_diagrams.json`.
+- `diagram.title` (optional): heading above the diagram.
+- `diagram.nodes`: `id`, `x`, `y` (0-1, center of the node inside the safe area); optional `label`, `sub`, `color` (`teal` | `amber` | `red`).
+- `diagram.edges`: `from`, `to`; optional `label`, `color`.
+- `diagram.hops`: a packet (`from`, `to`) or a pulse on one node (`node`); optional `label`, `color`, `at` (0-1 of the narration; equal values run together). Without `at`, hops share the narration evenly.
+- Keep it to about 4 nodes and 3 hops so each hop is readable. Lines are straight, so don't place a third node between two connected ones. On a scene with a mascot, leave the bottom right empty.
 
 ## Rules for High-End Scenes (`episode.json`)
 1. **Hook in Scene 1 (< 3 seconds):** Start with a concrete prod disaster or sharp visual metaphor—never "Hey guys, today we're learning..."
