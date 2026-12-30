@@ -1,0 +1,330 @@
+{
+  "title": "vpc_endpoints_s3",
+  "rate": 185,
+  "style": "shot on ARRI Alexa, 35mm anamorphic lens, moody teal and amber lighting, shallow depth of field, ultra-crisp textures, photorealistic, subtle 35mm film grain",
+  "negative": "blurry, deformed, watermark, text, letters, words, extra limbs, cartoon, low quality, signage, typography, logo, numbers",
+  "scenes": [
+    {
+      "caption": "BURNING MONEY ON S3",
+      "mascot": "alert",
+      "voice_line": "Your private server is quietly burning money on S3.",
+      "visual": "a single dark server blade with glowing amber embers pouring from its vents and drifting into blackness, dramatic close-up"
+    },
+    {
+      "caption": "THE NAT GATEWAY",
+      "voice_line": "Its uploads leave through a NAT Gateway, billed twice.",
+      "visual": "a massive industrial toll gate made of dark steel and glass, a stream of teal light squeezing through it, medium wide shot"
+    },
+    {
+      "caption": "HOURLY FEE",
+      "voice_line": "You pay every hour it runs, even while idle.",
+      "visual": "macro of a precision brass clockwork mechanism slowly turning inside a silent server core, amber glow"
+    },
+    {
+      "caption": "PER GIGABYTE FEE",
+      "mascot": "point",
+      "voice_line": "Plus four and a half cents per gigabyte processed.",
+      "visual": "a glass pipe carrying glowing teal data particles through a spinning metallic flow meter, macro"
+    },
+    {
+      "caption": "TEN TERABYTES",
+      "voice_line": "Move ten terabytes: roughly four hundred fifty extra dollars.",
+      "visual": "a towering cascade of molten amber light draining into a deep dark chasm between server racks, wide shot"
+    },
+    {
+      "caption": "NO PUBLIC IP",
+      "voice_line": "Your private EC2 instance has no public I P.",
+      "visual": "a lone sealed server inside a thick glass vault in a dark hall, no cables facing outward, cool teal light"
+    },
+    {
+      "caption": "THE DEFAULT ROUTE",
+      "voice_line": "So the default route goes: NAT, internet gateway, S3.",
+      "type": "diagram",
+      "diagram": {
+        "title": "The expensive path",
+        "nodes": [
+          {
+            "id": "ec2",
+            "label": "Private EC2",
+            "sub": "private subnet",
+            "x": 0.0,
+            "y": 0.94
+          },
+          {
+            "id": "rt",
+            "label": "Route Table",
+            "sub": "0.0.0.0/0 to NAT",
+            "x": 0.0,
+            "y": 0.51
+          },
+          {
+            "id": "nat",
+            "label": "NAT Gateway",
+            "sub": "$$$ per GB + hour",
+            "x": 0.0,
+            "y": 0.08,
+            "color": "red"
+          },
+          {
+            "id": "igw",
+            "label": "IGW",
+            "sub": "internet gateway",
+            "x": 0.98,
+            "y": 0.3,
+            "color": "amber"
+          },
+          {
+            "id": "s3",
+            "label": "S3",
+            "sub": "public endpoint",
+            "x": 0.98,
+            "y": 0.64
+          }
+        ],
+        "edges": [
+          {
+            "from": "ec2",
+            "to": "rt"
+          },
+          {
+            "from": "rt",
+            "to": "nat",
+            "color": "red"
+          },
+          {
+            "from": "nat",
+            "to": "igw",
+            "color": "amber"
+          },
+          {
+            "from": "igw",
+            "to": "s3",
+            "color": "amber"
+          }
+        ],
+        "hops": [
+          {
+            "from": "ec2",
+            "to": "rt",
+            "label": "S3 upload"
+          },
+          {
+            "from": "rt",
+            "to": "nat",
+            "color": "red",
+            "label": "default route"
+          },
+          {
+            "from": "nat",
+            "to": "igw",
+            "color": "red",
+            "label": "$0.045/GB"
+          },
+          {
+            "from": "igw",
+            "to": "s3",
+            "color": "amber",
+            "label": "to S3"
+          }
+        ]
+      }
+    },
+    {
+      "caption": "A FREE SHORTCUT",
+      "mascot": "explain",
+      "voice_line": "A W S has a free shortcut many miss.",
+      "visual": "a hidden tunnel opening in a dark concrete wall, brilliant teal light spilling out, cinematic wide shot"
+    },
+    {
+      "caption": "GATEWAY VPC ENDPOINT",
+      "voice_line": "Meet the Gateway V P C Endpoint for S3.",
+      "visual": "a sleek circular portal of brushed metal ringed with teal light, standing on a dark platform"
+    },
+    {
+      "caption": "ROUTE TABLE",
+      "voice_line": "Attach it to your private subnet's route table.",
+      "visual": "close-up of an engineer's hand sliding a glowing module into a dark network switching console, teal light"
+    },
+    {
+      "caption": "PREFIX LIST",
+      "voice_line": "A W S adds an S3 prefix list route.",
+      "visual": "a precision railway switch on a dark track locking into place, one rail glowing teal, low angle close-up"
+    },
+    {
+      "caption": "MOST SPECIFIC WINS",
+      "voice_line": "That specific route beats your default to NAT.",
+      "visual": "two diverging light rails in darkness, the narrow teal one blazing bright while the wide amber one fades"
+    },
+    {
+      "caption": "AWS PRIVATE BACKBONE",
+      "voice_line": "Now S3 traffic rides the private A W S backbone.",
+      "type": "diagram",
+      "diagram": {
+        "title": "The free path",
+        "nodes": [
+          {
+            "id": "ec2",
+            "label": "Private EC2",
+            "sub": "private subnet",
+            "x": 0.0,
+            "y": 0.94
+          },
+          {
+            "id": "rt",
+            "label": "Route Table",
+            "sub": "pl-s3 to endpoint",
+            "x": 0.0,
+            "y": 0.51
+          },
+          {
+            "id": "vpce",
+            "label": "S3 Endpoint",
+            "sub": "Gateway, $0",
+            "x": 0.0,
+            "y": 0.08,
+            "color": "amber"
+          },
+          {
+            "id": "s3",
+            "label": "S3",
+            "sub": "on AWS backbone",
+            "x": 0.98,
+            "y": 0.34
+          }
+        ],
+        "edges": [
+          {
+            "from": "ec2",
+            "to": "rt"
+          },
+          {
+            "from": "rt",
+            "to": "vpce"
+          },
+          {
+            "from": "vpce",
+            "to": "s3",
+            "color": "amber"
+          }
+        ],
+        "hops": [
+          {
+            "from": "ec2",
+            "to": "rt",
+            "label": "S3 upload"
+          },
+          {
+            "from": "rt",
+            "to": "vpce",
+            "label": "pl-s3 match"
+          },
+          {
+            "from": "vpce",
+            "to": "s3",
+            "color": "amber",
+            "label": "private path"
+          }
+        ]
+      }
+    },
+    {
+      "caption": "ZERO DATA FEE",
+      "voice_line": "No processing fee, no hourly charge, totally free.",
+      "visual": "a perfectly smooth unobstructed beam of teal light flowing straight into a dark crystalline storage vault"
+    },
+    {
+      "caption": "THE EXAM TRAP",
+      "mascot": "alert",
+      "voice_line": "The S A A exam trap: two endpoint types.",
+      "visual": "two identical heavy vault doors side by side in a dark corridor, one edged in teal light and one in amber"
+    },
+    {
+      "caption": "GATEWAY OR INTERFACE",
+      "voice_line": "Gateway is free, for S3 and Dynamo D B only.",
+      "type": "diagram",
+      "diagram": {
+        "title": "Gateway vs Interface",
+        "nodes": [
+          {
+            "id": "gw",
+            "label": "Gateway",
+            "sub": "free, route table",
+            "x": 0.0,
+            "y": 0.12
+          },
+          {
+            "id": "gwsvc",
+            "label": "S3 + DynamoDB",
+            "sub": "only these two",
+            "x": 0.0,
+            "y": 0.6
+          },
+          {
+            "id": "if",
+            "label": "Interface",
+            "sub": "PrivateLink ENI",
+            "x": 0.98,
+            "y": 0.12,
+            "color": "amber"
+          },
+          {
+            "id": "ifsvc",
+            "label": "Most services",
+            "sub": "hourly + per GB",
+            "x": 0.98,
+            "y": 0.6,
+            "color": "amber"
+          }
+        ],
+        "edges": [
+          {
+            "from": "gw",
+            "to": "gwsvc"
+          },
+          {
+            "from": "if",
+            "to": "ifsvc",
+            "color": "amber"
+          }
+        ],
+        "hops": [
+          {
+            "from": "gw",
+            "to": "gwsvc",
+            "label": "route: $0",
+            "at": 0.0
+          },
+          {
+            "from": "if",
+            "to": "ifsvc",
+            "color": "amber",
+            "label": "private IP: $",
+            "at": 0.5
+          }
+        ]
+      }
+    },
+    {
+      "caption": "PRIVATELINK ENI",
+      "voice_line": "Interface endpoints use PrivateLink, an E N I that bills.",
+      "visual": "macro of a single network interface card with glowing amber contacts being seated into a dark motherboard"
+    },
+    {
+      "caption": "ALMOST EVERYTHING ELSE",
+      "voice_line": "They cover most other services, and S3 too.",
+      "visual": "a vast hub of many sealed conduits converging on one dark core, small amber lights along each, overhead view"
+    },
+    {
+      "caption": "THE REGION TWIST",
+      "mascot": "point",
+      "voice_line": "But S3 buckets in another region still use NAT.",
+      "visual": "a long suspension bridge of amber light stretching between two distant dark data center islands at night"
+    },
+    {
+      "caption": "CHECK YOUR ROUTES",
+      "mascot": "smug",
+      "voice_line": "Same region S3? Add that free endpoint today.",
+      "visual": "a calm server room with one clean teal light path running straight into a glowing storage vault, symmetrical wide shot"
+    }
+  ]
+}
