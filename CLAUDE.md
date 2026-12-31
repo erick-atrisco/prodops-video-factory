@@ -19,10 +19,11 @@
 
 ## `episode.json` Fields
 - Top level: `title` (also the build folder name), `style`, `negative`, `scenes`; optional `rate` (`say` words per minute, default 185).
-- Per scene: `voice_line`, `visual` (`style` is appended to it); optional `motion` (one of the four above), `highlight` (words to color), `mascot`, `voice_file`.
+- Per scene: `voice_line`, `visual` (`style` is appended to it); optional `motion` (one of the four above), `highlight` (words to color), `mascot`, `mascot_side`, `voice_file`.
 - Per scene, optional `seed` (integer): fixes the ComfyUI seed; change it for a new take. Without it each fresh render is random.
 - Per scene, optional `type`: `image` (default) or `diagram`.
-- `mascot`: `explain` | `point` | `alert` | `smug`. Drawn bottom-right above the captions with a drop shadow and talking bob. Use it on key scenes (hook, twist, ending), not every scene.
+- `mascot`: `explain` | `point` | `alert` | `smug`. Drawn above the captions with a drop shadow; it hops and swells with the narration's RMS loudness and rests during pauses. Use it on key scenes (hook, twist, ending), not every scene.
+- `mascot_side`: `right` (default) | `left`. The pose is mirrored on the left.
 - `voice_file`: path to your own WAV/MP3 take (relative to the episode file), used instead of TTS. It is silence-trimmed and leveled. Keep `voice_line` matching what you say, since captions come from it.
 - `caption` is **not drawn on screen**. It only picks highlight words when `highlight` is absent.
 - `voice` is ignored.
@@ -33,7 +34,7 @@ Drawn in Pillow (`diagram.py`), no GPU. `visual` and `motion` are not used. See 
 - `diagram.nodes`: `id`, `x`, `y` (0-1, center of the node inside the safe area); optional `label`, `sub`, `color` (`teal` | `amber` | `red`).
 - `diagram.edges`: `from`, `to`; optional `label`, `color`.
 - `diagram.hops`: a packet (`from`, `to`) or a pulse on one node (`node`); optional `label`, `color`, `at` (0-1 of the narration; equal values run together). Without `at`, hops share the narration evenly.
-- Keep it to about 4 nodes and 3 hops so each hop is readable. Lines are straight, so don't place a third node between two connected ones. On a scene with a mascot, leave the bottom right empty.
+- Keep it to about 4 nodes and 3 hops so each hop is readable. Lines are straight, so don't place a third node between two connected ones. On a scene with a mascot, leave the bottom corner on its side empty.
 
 ## Rules for High-End Scenes (`episode.json`)
 1. **Hook in Scene 1 (< 3 seconds):** Start with a concrete prod disaster or sharp visual metaphor—never "Hey guys, today we're learning..."

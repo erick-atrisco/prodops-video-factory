@@ -1,5 +1,5 @@
-import glob, hashlib, json, math, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+import array, glob, hashlib, json, math, os, random, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request, wave
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 import diagram
 
@@ -11,6 +11,9 @@ LEGACY_CHECKPOINT, LEGACY_SIZE = "juggernautXL_v9.safetensors", (768, 1280)
 CACHE_DIR = os.path.join("build", "cache")  # shared by all episodes, so identical scenes render once
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 DRY_RUN = "--dry-run" in sys.argv
+DRAFT = "--draft" in sys.argv
+# Only the final pass differs: a draft is the same 1080x1920 60fps picture, encoded faster and smaller.
+FINAL_QUALITY = ["-crf", "23", "-preset", "veryfast"] if DRAFT else ["-crf", "16", "-preset", "slow"]
 ep_file = args[0] if args else "episode.json"
 ep = json.load(open(ep_file))
 work = os.path.join("build", ep["title"])
@@ -35,6 +38,11 @@ STROKE = 3
 POSES = ["explain", "point", "alert", "smug"]
 MASCOT_MAX = (300, 360)  # width, height
 MASCOT_RIGHT, MASCOT_BOTTOM = 930, 1290  # left of TikTok's button rail, just above the captions
+MASCOT_LEFT = 60
+SIDES = ["left", "right"]
+MASCOT_LIFT, MASCOT_GROW = 22, 0.07  # pixels of hop and extra scale at full loudness
+MASCOT_STEPS = 32  # distinct poses between resting and loudest
+ENV_RANGE = 24  # dB below a scene's loud level at which the mascot is at rest
 MASCOT_PAD = 40  # room for the drop shadow
 MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right"]
 STOPWORDS = set("a an and are as at be but by for from has have if in is it its of on or so that the then this to was which who with you your".split())
@@ -125,18 +133,41 @@ def duration(path):
 def ffmpeg(*a):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *a], check=True)
 
-def pipe_frames(drawing, frames, encode):
-    """Feed diagram frames to ffmpeg as they are drawn, so nothing large is written to disk."""
+def pipe_frames(drawing, frames, encode, mode="RGB"):
+    """Feed drawn frames to ffmpeg as they are drawn, so nothing large is written to disk."""
     cmd = ["ffmpeg", "-y", "-loglevel", "error", *encode]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
+        previous, raw = None, b""
         for n in range(frames):
-            proc.stdin.write(drawing.frame(n / FPS).tobytes())
+            img = drawing.frame(n / FPS)
+            if img is not previous:  # held frames are the same object; don't convert them again
+                previous, raw = img, img.tobytes("raw", mode)  # RGB drops the diagrams' unused alpha in one pass
+            proc.stdin.write(raw)
         proc.stdin.close()
     except BrokenPipeError:
         pass  # ffmpeg has already reported why; the exit code below fails the run
     if proc.wait():
         raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+def diagram_encode():
+    return ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1080x1920", "-r", str(FPS), "-i", "pipe:0",
+            "-vf", f"scale={TO_709},format=yuv444p", "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-f", "mp4"]
+
+def diagram_path(scene, p):
+    """Where the bare diagram animation (no captions, mascot or audio) for this timing is cached."""
+    key = diagram.cache_key(scene["diagram"], frames=p["frames"], fps=FPS, lead=round(p["lead"], 4),
+                            speech=round(p["speech"], 4), font=[FONT, FONT_INDEX], encode=diagram_encode())
+    return os.path.join(CACHE_DIR, f"diag_{key}.mp4")
+
+def render_diagram(scene, p):
+    path = diagram_path(scene, p)
+    if not os.path.exists(path):
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        drawing = diagram.Diagram(scene["diagram"], FONT, FONT_INDEX, p["lead"], p["speech"])
+        pipe_frames(drawing, p["frames"], [*diagram_encode(), path + ".part"])
+        os.replace(path + ".part", path)  # an interrupted render must not look cached
+    return path
 
 def narrate(scene, out_dir, idx):
     """Recorded voice_file or TTS, with the silence at both ends trimmed so cuts stay tight and captions line up."""
@@ -171,19 +202,80 @@ def mascot_path(scene, idx):
         return None
     return path
 
-def make_mascot_sprite(src, out_path):
-    """Scale the pose and bake in a soft drop shadow. Returns the character's size without padding."""
+def mascot_side(scene, idx):
+    side = scene.get("mascot_side", "right")
+    if side not in SIDES:
+        sys.exit(f"scene {idx}: unknown mascot_side {side!r}, expected one of {SIDES}")
+    return side
+
+def loudness_envelope(wav, frames, lead):
+    """0-1 loudness of the narration at every video frame: 0 in pauses, 1 on the loud syllables."""
+    with wave.open(wav) as f:  # narrate() always writes 16-bit mono
+        rate, samples = f.getframerate(), array.array("h", f.readframes(f.getnframes()))
+    if sys.byteorder == "big":
+        samples.byteswap()
+    half = rate // 50  # 40ms window
+    levels = []
+    for n in range(frames):
+        mid = round((n / FPS - lead) * rate)
+        chunk = samples[max(mid - half, 0):max(mid + half, 0)]
+        rms = math.sqrt(sum(x * x for x in chunk) / len(chunk)) if chunk else 0
+        levels.append(20 * math.log10(rms / 32768) if rms else -120)
+    # Relative to this take's own loud level, so a quiet recording animates as much as a loud one.
+    loud = max(sorted(levels)[int(0.95 * (len(levels) - 1))], -40)
+    out, value = [], 0.0
+    for db in levels:
+        target = min(max((db - loud) / ENV_RANGE + 1, 0), 1)
+        value += (target - value) * (0.5 if target > value else 0.22)  # quick to rise, slower to settle
+        out.append(value if value > 0.02 else 0.0)
+    return out
+
+def make_mascot_sprite(src, side):
+    """Scale the pose and bake in a soft drop shadow. Returns it with the character's size without padding."""
     img = Image.open(src).convert("RGBA")
     scale = min(MASCOT_MAX[0] / img.width, MASCOT_MAX[1] / img.height)
     img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+    if side == "left":
+        img = ImageOps.mirror(img)  # the poses face into the frame from the right
     canvas = Image.new("RGBA", (img.width + 2 * MASCOT_PAD, img.height + 2 * MASCOT_PAD), (0, 0, 0, 0))
     shade = Image.new("RGBA", img.size, (0, 0, 0, 0))
     shade.putalpha(img.getchannel("A").point(lambda a: round(a * 0.65)))
     canvas.paste(shade, (MASCOT_PAD + 8, MASCOT_PAD + 14))
     canvas = canvas.filter(ImageFilter.GaussianBlur(11))
     canvas.alpha_composite(img, (MASCOT_PAD, MASCOT_PAD))
-    canvas.save(out_path)
-    return img.size
+    return canvas, img.size
+
+class MascotFrames:
+    """The mascot hopping and swelling with the voice, feet-anchored, on a small transparent canvas."""
+    def __init__(self, src, side, envelope):
+        self.sprite, (w, h) = make_mascot_sprite(src, side)
+        self.envelope = envelope
+        grow = 1 + MASCOT_GROW
+        self.size = (math.ceil(self.sprite.width * grow), math.ceil(self.sprite.height * grow) + MASCOT_LIFT)
+        self.feet = MASCOT_PAD + h  # the character's bottom edge within the sprite
+        self.baseline = MASCOT_LIFT + round(self.feet * grow)  # where it rests within the canvas
+        center = MASCOT_LEFT + w / 2 if side == "left" else MASCOT_RIGHT - w / 2
+        self.position = (round(center - self.size[0] / 2), MASCOT_BOTTOM - self.baseline)
+        self.poses = {}
+
+    def frame(self, t):
+        step = round(self.envelope[round(t * FPS)] * MASCOT_STEPS)
+        if step not in self.poses:
+            level = step / MASCOT_STEPS
+            scale = 1 + MASCOT_GROW * level
+            img = self.sprite.resize((round(self.sprite.width * scale), round(self.sprite.height * scale)), Image.BICUBIC)
+            canvas = Image.new("RGBA", self.size, (0, 0, 0, 0))
+            canvas.alpha_composite(img, ((self.size[0] - img.width) // 2,
+                                         self.baseline - round(self.feet * scale) - round(MASCOT_LIFT * level)))
+            self.poses[step] = canvas
+        return self.poses[step]
+
+def render_mascot(p, out_path):
+    """Write the scene's mascot animation as a lossless clip with alpha. Returns where to overlay it."""
+    mascot = MascotFrames(p["mascot"], p["side"], loudness_envelope(p["wav"], p["frames"], p["lead"]))
+    pipe_frames(mascot, p["frames"], ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", "%dx%d" % mascot.size, "-r", str(FPS),
+                                      "-i", "pipe:0", "-c:v", "qtrle", out_path], mode="RGBA")
+    return mascot.position
 
 def scene_type(scene, idx):
     kind = scene.get("type", "image")
@@ -212,7 +304,7 @@ def plan(i, s, out_dir):
     # Captions cover the whole clip: first from frame 0, last until the cut.
     timed = [(w, 0 if n == 0 else lead + a, frames / FPS if n == len(chunks) - 1 else lead + b)
              for n, (w, a, b) in enumerate(chunks)]
-    return {"type": kind, "wav": wav, "speech": speech, "mascot": mascot_path(s, i), "lead": lead, "frames": frames, "dur": frames / FPS, "motion": motion, "chunks": timed}
+    return {"type": kind, "wav": wav, "speech": speech, "mascot": mascot_path(s, i), "side": mascot_side(s, i), "lead": lead, "frames": frames, "dur": frames / FPS, "motion": motion, "chunks": timed}
 
 def camera(motion, frames):
     p = f"on/{max(frames - 1, 1)}"
@@ -249,7 +341,8 @@ def dry_run():
         if p["type"] == "diagram":
             diagrams += 1
             spec = s["diagram"]
-            source = f"diagram {len(spec['nodes'])} nodes, {len(spec.get('hops', []))} hops"
+            cached = "HIT " if os.path.exists(diagram_path(s, p)) else "MISS"
+            source = f"diagram {len(spec['nodes'])}n {len(spec.get('hops', []))}h cache {cached}"
         else:
             path = image_path(s)
             key = os.path.basename(path)[4:-4]
@@ -262,7 +355,7 @@ def dry_run():
             else:
                 misses.add(path)
                 source = f"cache MISS {key}"
-        print(f"{i:02d} {shown:4.2f}s {p['motion']:9} {source:28} {s.get('mascot', '-'):7} {'mic' if s.get('voice_file') else 'tts'} | " + " / ".join(" ".join(w) for w, _, _ in p["chunks"]))
+        print(f"{i:02d} {shown:4.2f}s {p['motion']:9} {source:28} {s.get('mascot', '-') + (' ' + p['side'][0].upper() if s.get('mascot') else ''):9} {'mic' if s.get('voice_file') else 'tts'} | " + " / ".join(" ".join(w) for w, _, _ in p["chunks"]))
     spans = [b - a for p in plans for _, a, b in p["chunks"]]
     print(f"\n{len(plans)} scenes, {total:.1f}s total, {len(spans)} captions ({min(spans):.2f}-{max(spans):.2f}s, mean {sum(spans) / len(spans):.2f}s)")
     print(f"Images: {hits} cached, {len(misses)} to render on the GPU; {diagrams} diagram scenes (no GPU)")
@@ -341,9 +434,8 @@ for i, s in enumerate(ep["scenes"], 1):
     p = plan(i, s, work)
     frames, dur = p["frames"], p["dur"]
     if p["type"] == "diagram":
-        drawing = diagram.Diagram(s["diagram"], FONT, FONT_INDEX, p["lead"], p["speech"])
-        source = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1080x1920", "-r", str(FPS), "-i", "pipe:0"]
-        background = f"[0:v]scale={TO_709},format=yuv444p[bg]"
+        source = ["-i", render_diagram(s, p)]
+        background = "[0:v]format=yuv444p[bg]"
     else:
         source = ["-i", render_image(s, i)]
         background = (f"[0:v]scale=2160:3840:force_original_aspect_ratio=increase:flags=lanczos:{TO_709},crop=2160:3840,format=yuv444p,"
@@ -354,8 +446,8 @@ for i, s in enumerate(ep["scenes"], 1):
     keys = {k for k in keys if k.lower() not in STOPWORDS}
     inputs, overlays, last = source, [], "bg"
     if p["mascot"]:
-        sprite = os.path.join(work, f"mascot_{i:02d}.png")
-        w, h = make_mascot_sprite(p["mascot"], sprite)
+        sprite = os.path.join(work, f"mascot_{i:02d}.mov")
+        x, y = render_mascot(p, sprite)
     for n, (words, start, end) in enumerate(p["chunks"], 1):
         cap_png = os.path.join(work, f"cap_{i:02d}_{n:02d}.png")
         make_caption_png(words, cap_png, ACCENTS[(i - 1) % len(ACCENTS)], keys)
@@ -366,14 +458,12 @@ for i, s in enumerate(ep["scenes"], 1):
         last = f"o{n}"
     inputs += ["-i", p["wav"]]
     if p["mascot"]:
-        # Goes under the captions. Bobs only while the voice is talking.
+        # Goes under the captions. The motion is already in the clip.
         inputs += ["-i", sprite]
-        talking = f"between(t,{p['lead']:.4f},{p['lead'] + p['speech']:.4f})"
-        x, y = MASCOT_RIGHT - w - MASCOT_PAD, MASCOT_BOTTOM - h - MASCOT_PAD
         m = len(p["chunks"]) + 2
         overlays.insert(0,
             f"[{m}:v]scale={TO_709},format=yuva444p[mascot];"
-            f"[bg][mascot]overlay=x={x}:y='{y}+9*sin(2*PI*2.4*(t-{p['lead']:.4f}))*{talking}':format=yuv444[bgm]")
+            f"[bg][mascot]overlay=x={x}:y={y}:format=yuv444[bgm]")
         overlays[1:] = [o.replace("[bg][c1]", "[bgm][c1]") for o in overlays[1:]]
 
     clip = os.path.join(work, f"scene_{i:02d}.mkv")
@@ -386,10 +476,7 @@ for i, s in enumerate(ep["scenes"], 1):
     # Lossless intermediate: the picture is only lossy-encoded once, in the final pass.
     encode = [*inputs, "-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-frames:v", str(frames),
               "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", "-c:a", "pcm_s16le", clip]
-    if p["type"] == "diagram":
-        pipe_frames(drawing, frames, encode)
-    else:
-        ffmpeg(*encode)
+    ffmpeg(*encode)
     clips.append(clip)
     lengths.append(dur)
 
@@ -438,12 +525,13 @@ if extra:
     graph.append(f"[voice]{''.join(extra)}amix=inputs={len(extra) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[mix]")
     audio = "mix"
 
-print("Final encode...", flush=True)
-out_mp4 = os.path.join(work, f"{ep['title']}.mp4")
+print("Final encode (draft)..." if DRAFT else "Final encode...", flush=True)
+# A draft gets its own name so it never overwrites a full-quality render.
+out_mp4 = os.path.join(work, f"{ep['title']}{'_draft' if DRAFT else ''}.mp4")
 subprocess.run([
     "ffmpeg", "-y", "-loglevel", "error", *inputs,
     "-filter_complex", ";".join(graph), "-map", "[vout]", "-map", f"[{audio}]",
-    "-c:v", "libx264", "-crf", "16", "-preset", "slow", "-profile:v", "high", "-pix_fmt", "yuv420p",
+    "-c:v", "libx264", *FINAL_QUALITY, "-profile:v", "high", "-pix_fmt", "yuv420p",
     "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_mp4
 ], check=True)

@@ -1,0 +1,292 @@
+{
+  "title": "dr_strategies",
+  "rate": 195,
+  "style": "shot on ARRI Alexa, 35mm anamorphic lens, moody teal and amber lighting, shallow depth of field, ultra-crisp textures, photorealistic, subtle 35mm film grain",
+  "negative": "blurry, deformed, watermark, text, letters, words, extra limbs, cartoon, low quality, signage, typography, logo, numbers",
+  "scenes": [
+    {
+      "voice_line": "Your region just died. How fast are you back?",
+      "visual": "a vast dark data center with every server rack going black, one red emergency light flashing, wide shot",
+      "mascot": "alert",
+      "mascot_side": "right",
+      "highlight": "died fast"
+    },
+    {
+      "voice_line": "R T O is how long you can stay down.",
+      "visual": "a huge hourglass with glowing amber sand falling in a dark server hall, dramatic close-up",
+      "mascot": "explain",
+      "mascot_side": "left",
+      "highlight": "RTO down"
+    },
+    {
+      "voice_line": "R P O is how much recent data you lose.",
+      "visual": "glowing teal data fragments crumbling off the edge of a server blade into darkness, macro",
+      "highlight": "RPO lose"
+    },
+    {
+      "voice_line": "R P O looks backward. R T O looks forward.",
+      "type": "diagram",
+      "mascot": "point",
+      "mascot_side": "left",
+      "diagram": {
+        "title": "RPO vs RTO",
+        "nodes": [
+          {
+            "id": "backup",
+            "label": "Last backup",
+            "sub": "safe copy",
+            "x": 0.72,
+            "y": 0.06
+          },
+          {
+            "id": "boom",
+            "label": "Disaster",
+            "sub": "region down",
+            "x": 0.72,
+            "y": 0.48,
+            "color": "red"
+          },
+          {
+            "id": "online",
+            "label": "Back online",
+            "sub": "serving again",
+            "x": 0.72,
+            "y": 0.9,
+            "color": "amber"
+          }
+        ],
+        "edges": [
+          {
+            "from": "backup",
+            "to": "boom",
+            "color": "red"
+          },
+          {
+            "from": "boom",
+            "to": "online",
+            "color": "amber"
+          }
+        ],
+        "hops": [
+          {
+            "from": "boom",
+            "to": "backup",
+            "color": "red",
+            "label": "RPO: data lost"
+          },
+          {
+            "from": "boom",
+            "to": "online",
+            "color": "amber",
+            "label": "RTO: downtime"
+          }
+        ]
+      }
+    },
+    {
+      "voice_line": "First, Backup and Restore: cheapest, but slowest.",
+      "visual": "a row of sealed steel archive vaults in a cold dark storage hall, teal light, wide shot",
+      "highlight": "Backup Restore"
+    },
+    {
+      "voice_line": "Backups sit in another region. Nothing else runs.",
+      "visual": "a single sealed metal storage case resting alone in a huge empty dark hall, one amber spotlight"
+    },
+    {
+      "voice_line": "After disaster, you rebuild everything. That takes hours.",
+      "visual": "robotic arms assembling an empty server rack piece by piece in a dim workshop, amber light",
+      "highlight": "rebuild hours"
+    },
+    {
+      "voice_line": "Second, Pilot Light: your database stays live.",
+      "visual": "a small bright blue pilot flame burning steadily inside a dark industrial furnace, extreme close-up",
+      "mascot": "point",
+      "mascot_side": "right",
+      "highlight": "Pilot Light live"
+    },
+    {
+      "voice_line": "But app servers stay off: zero instances.",
+      "visual": "a long aisle of powered down server racks, completely dark, faint teal rim light",
+      "highlight": "off zero"
+    },
+    {
+      "voice_line": "On failover, you launch them. Expect tens of minutes.",
+      "type": "diagram",
+      "diagram": {
+        "title": "Pilot Light",
+        "nodes": [
+          {
+            "id": "pdb",
+            "label": "Primary DB",
+            "sub": "Region A",
+            "x": 0.0,
+            "y": 0.1
+          },
+          {
+            "id": "rdb",
+            "label": "DR Database",
+            "sub": "Region B: live",
+            "x": 0.98,
+            "y": 0.1
+          },
+          {
+            "id": "ami",
+            "label": "Server image",
+            "sub": "ready to launch",
+            "x": 0.0,
+            "y": 0.66,
+            "color": "amber"
+          },
+          {
+            "id": "app",
+            "label": "App Servers",
+            "sub": "OFF: 0 running",
+            "x": 0.98,
+            "y": 0.66,
+            "color": "red"
+          }
+        ],
+        "edges": [
+          {
+            "from": "pdb",
+            "to": "rdb"
+          },
+          {
+            "from": "ami",
+            "to": "app",
+            "color": "amber"
+          }
+        ],
+        "hops": [
+          {
+            "from": "pdb",
+            "to": "rdb",
+            "label": "replicating",
+            "at": 0.0
+          },
+          {
+            "from": "ami",
+            "to": "app",
+            "color": "amber",
+            "label": "launch now",
+            "at": 0.45
+          }
+        ]
+      }
+    },
+    {
+      "voice_line": "Third, Warm Standby: a small copy always runs.",
+      "visual": "a compact server cluster humming with soft amber lights beside a much larger dark empty rack space",
+      "mascot": "explain",
+      "mascot_side": "left",
+      "highlight": "Warm Standby runs"
+    },
+    {
+      "voice_line": "Route fifty three shifts traffic, then you scale.",
+      "type": "diagram",
+      "diagram": {
+        "title": "Warm Standby",
+        "nodes": [
+          {
+            "id": "r53",
+            "label": "Route 53",
+            "sub": "DNS failover",
+            "x": 0.5,
+            "y": 0.05
+          },
+          {
+            "id": "a",
+            "label": "Region A",
+            "sub": "down",
+            "x": 0.0,
+            "y": 0.45,
+            "color": "red"
+          },
+          {
+            "id": "b",
+            "label": "Region B",
+            "sub": "scaled down, ON",
+            "x": 0.98,
+            "y": 0.45,
+            "color": "amber"
+          },
+          {
+            "id": "full",
+            "label": "Full capacity",
+            "sub": "Auto Scaling",
+            "x": 0.98,
+            "y": 0.88
+          }
+        ],
+        "edges": [
+          {
+            "from": "r53",
+            "to": "a",
+            "color": "red"
+          },
+          {
+            "from": "r53",
+            "to": "b"
+          },
+          {
+            "from": "b",
+            "to": "full",
+            "color": "amber"
+          }
+        ],
+        "hops": [
+          {
+            "from": "r53",
+            "to": "b",
+            "label": "shift traffic"
+          },
+          {
+            "from": "b",
+            "to": "full",
+            "color": "amber",
+            "label": "scale out"
+          }
+        ]
+      }
+    },
+    {
+      "voice_line": "Exam trap: Pilot Light cannot serve requests yet.",
+      "visual": "a heavy locked steel gate blocking a dark corridor, a single amber warning lamp above it",
+      "mascot": "alert",
+      "mascot_side": "right",
+      "highlight": "trap cannot"
+    },
+    {
+      "voice_line": "Warm Standby can, right away, at reduced capacity.",
+      "visual": "one narrow illuminated lane open through a wide dark tunnel, streaks of teal light flowing through it"
+    },
+    {
+      "voice_line": "Fourth, Multi-Site Active-Active: both regions serve users.",
+      "visual": "two identical glowing data center towers facing each other across dark water at night, symmetrical wide shot",
+      "highlight": "Active-Active both"
+    },
+    {
+      "voice_line": "Downtime is near zero, but you pay for two.",
+      "visual": "two identical stacks of gold coins side by side on a dark reflective table, amber light, macro",
+      "highlight": "zero pay two"
+    },
+    {
+      "voice_line": "The twist: replication copies a bad delete too.",
+      "visual": "two mirrored server racks both shattering into dark fragments at the same instant, red light",
+      "mascot": "alert",
+      "mascot_side": "left",
+      "highlight": "twist delete"
+    },
+    {
+      "voice_line": "So even Active-Active still needs point-in-time backups.",
+      "visual": "a glowing teal time capsule sealed inside a thick glass vault in a dark archive, close-up"
+    },
+    {
+      "voice_line": "Pick the cheapest plan that meets your R T O, R P O.",
+      "visual": "a calm control room with one clear teal light path across a dark floor, symmetrical wide shot",
+      "mascot": "smug",
+      "mascot_side": "right",
+      "highlight": "cheapest RTO RPO"
+    }
+  ]
+}

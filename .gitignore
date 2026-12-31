@@ -15,3 +15,6 @@ __pycache__/
 *.jpeg
 # the mascot poses are source assets
 !assets/mascot/*.png
+
+# raw voice takes stay local
+voices/
