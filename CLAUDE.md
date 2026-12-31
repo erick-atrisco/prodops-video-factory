@@ -3,11 +3,12 @@
 ## Pipeline
 - GPU Worker: ComfyUI on `http://razer-laptop:8188` (`juggernautXL_v9.safetensors`, RTX 2060 6GB, `--lowvram`).
 - Runner: `python3 render.py episode.json` (defaults to `episode.json`). Narrates with macOS `say`, renders 768x1280 frames on `razer-laptop`, and builds a 1080x1920 9:16 60fps MP4 with FFmpeg.
-- Flags: `--dry-run` prints scene timing, caption chunks, image cache hits/misses, diagram scenes and ComfyUI reachability without rendering; `--no-open` skips opening the finished video.
+- Flags: `--dry-run` prints scene timing, caption chunks, image cache hits/misses, diagram scenes and ComfyUI reachability without rendering; `--no-open` skips opening the finished video; `--draft` encodes the final pass faster (`-crf 23 -preset veryfast`, saved as `<title>_draft.mp4`).
 - Requires: macOS (`say`, `open`, system fonts), `ffmpeg`/`ffprobe`, Pillow (installed in `.venv/`).
 - Voice: `Daniel (Enhanced)`, falling back to `Daniel`.
 - Output: `build/<title>/<title>.mp4`.
 - Mascot: `python3 make_mascot.py` renders any missing `assets/mascot/<pose>.png` (raw renders are kept in `build/mascot/`).
+- Diagram cache: `build/cache/diag_<hash>.mp4` holds each diagram animation without captions or audio. The hash covers the `diagram` spec, scene timing, fps, font and `diagram.py` itself.
 - Image cache: `build/cache/img_<hash>.png`, shared by all episodes. The hash is SHA-256 of prompt (`visual` + `style`), `negative`, `seed`, checkpoint and resolution. Changing any of them re-renders only that scene; `--dry-run` prints each hash as HIT or MISS. Delete the file for a new take of the same prompt. Images from the older `build/<title>/img_<hash>.png` scheme are moved into the cache on the next render.
 
 ## Video Treatment (automatic)

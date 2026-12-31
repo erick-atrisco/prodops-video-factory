@@ -4,7 +4,7 @@ Node x/y are 0-1 positions of the node's center inside AREA, which stays clear o
 Hops run while the voice is talking: a "from"/"to" hop sends a packet, a "node" hop pulses one node.
 Each takes an equal share of the time unless it sets "at" (0-1 of the speech); equal "at" values run together.
 """
-import math
+import hashlib, json, math
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -16,6 +16,9 @@ PANEL = (9, 32, 42)
 NODE_H, NODE_MIN_W, NODE_MAX_W = 130, 250, 390
 TRAVEL = 0.8  # share of a hop's slot spent moving; the rest holds on arrival
 PULSE_SEC = 0.6
+CHIP_H = 68
+CHIP_GAP = 6  # minimum space between a pill and a node box or another pill
+DOT_INSET = 12  # keeps the packet dot clear of the boxes it travels between
 
 def validate(spec, where):
     """Return an error message for a bad spec, or None."""
@@ -56,6 +59,13 @@ def schedule(hops, start, length):
         out.append((hop, begin, begin + (slot_end - begin) * TRAVEL, slot_end))
     return out
 
+def cache_key(spec, **render):
+    """Hash of everything that decides a clip's pixels, including this file, so renderer edits invalidate it."""
+    with open(__file__, "rb") as f:
+        renderer = hashlib.sha256(f.read()).hexdigest()
+    blob = json.dumps({"spec": spec, "renderer": renderer, **render}, sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
 class Diagram:
     def __init__(self, spec, font_path, font_index, start, length):
         self.spec = spec
@@ -71,8 +81,10 @@ class Diagram:
             self.nodes[n["id"]] = {**n, "label": label, "sub": sub, "cx": x, "cy": y, "w": w}
         self.plan = schedule(spec["hops"], start, length) if spec.get("hops") else []
         self.base = self._background()
-        self.idle = {i: self._node_sprite(n, COLORS[n.get("color", "teal")], lit=False) for i, n in self.nodes.items()}
         self.cache = {}
+        self.layers = {}  # background plus nodes, one per combination of lit nodes
+        self.last = (None, None)  # (state, image) of the previous frame
+        self.chip_tracks = self._place_chips()
         self.dots = {name: self._dot_sprite(rgb) for name, rgb in COLORS.items()}
 
     def font(self, size):
@@ -184,61 +196,134 @@ class Diagram:
             self.cache[key] = img
         return self.cache[key]
 
+    def _path(self, src, dst):
+        """The packet's route: between the two box edges, inset so the dot doesn't overlap them."""
+        (ax, ay), (bx, by) = self._ends(src, dst)
+        length = math.hypot(bx - ax, by - ay)
+        k = min(DOT_INSET / length, 0.5) if length else 0
+        dx, dy = (bx - ax) * k, (by - ay) * k
+        a, b = (ax + dx, ay + dy), (bx - dx, by - dy)
+        return lambda f: (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+
+    def _place_chips(self):
+        """For each labeled hop, where its pill can go without covering a node, the title or another pill.
+
+        Returns {plan index: (point_at, lo, hi)}. A packet pill follows its packet, held within lo..hi.
+        """
+        boxes = [(n["cx"] - n["w"] / 2, n["cy"] - NODE_H / 2, n["cx"] + n["w"] / 2, n["cy"] + NODE_H / 2)
+                 for n in self.nodes.values()]
+        if self.spec.get("title"):
+            boxes.append((0, 0, W, 245))
+        tracks, placed = {}, []  # placed: (begin, end, rect swept by that pill)
+        for i, (hop, begin, _, slot_end) in enumerate(self.plan):
+            if not hop.get("label"):
+                continue
+            end = math.inf if slot_end == self.plan[-1][3] else slot_end
+            width = self._chip(hop["label"], hop.get("color", "teal")).width
+            obstacles = boxes + [r for b, e, r in placed if b < end and begin < e]
+
+            def rect(x, y):
+                return x - width / 2, y - CHIP_H / 2, x + width / 2, y + CHIP_H / 2
+
+            def clear(x, y):
+                l, t, r, b = rect(x, y)
+                return t >= 0 and b <= H and not any(
+                    l < o[2] + CHIP_GAP and r > o[0] - CHIP_GAP and t < o[3] + CHIP_GAP and b > o[1] - CHIP_GAP
+                    for o in obstacles)
+
+            side = width / 2 + 30
+            far = [(0, s * dy) for dy in range(80, 640, 20) for s in (-1, 1)]
+            if "node" in hop:
+                n = self.nodes[hop["node"]]
+                above = NODE_H / 2 + 42
+                anchor, fractions = (lambda f, n=n: (n["cx"], n["cy"])), [0.0]
+                offsets = [(0, -above), (0, above), (n["w"] / 2 + side, 0), (-n["w"] / 2 - side, 0)] + far
+            else:
+                anchor = self._path(hop["from"], hop["to"])
+                fractions = [k / 100 for k in range(30, 71)]  # the middle of the path
+                offsets = [(0, -58), (0, 58), (0, 0), (side, 0), (-side, 0)] + far
+
+            def point(f, dx, dy, anchor=anchor, width=width):
+                x, y = anchor(f)
+                return min(max(x + dx, width / 2 + 24), W - width / 2 - 24), y + dy
+
+            chosen = offsets[0], fractions[0], fractions[-1]
+            for off in offsets:
+                runs = [[]]
+                for f in fractions:
+                    if clear(*point(f, *off)):
+                        runs[-1].append(f)
+                    else:
+                        runs.append([])
+                best = max(runs, key=len)
+                if best:
+                    chosen = off, best[0], best[-1]
+                    break
+            off, lo, hi = chosen
+            tracks[i] = (lambda f, off=off, point=point: point(f, *off)), lo, hi
+            r0, r1 = rect(*point(lo, *off)), rect(*point(hi, *off))
+            placed.append((begin, end, (min(r0[0], r1[0]), min(r0[1], r1[1]), max(r0[2], r1[2]), max(r0[3], r1[3]))))
+        return tracks
+
+    def _layer(self, lit):
+        """The static picture with the given {node id: color} highlighted, built once and reused."""
+        key = tuple(sorted(lit.items()))
+        if key not in self.layers:
+            img = self.base.copy()
+            for node_id, n in self.nodes.items():
+                rgb = COLORS[lit.get(node_id) or n.get("color", "teal")]
+                self._stamp(img, self._node_sprite(n, rgb, lit=node_id in lit), n["cx"], n["cy"])
+            self.layers[key] = img
+        return self.layers[key]
+
     def frame(self, t):
-        """RGB image of the diagram at t seconds into the clip."""
-        img = self.base.copy()
+        """Opaque RGBA image of the diagram at t seconds into the clip."""
         lit, pulses, packets, chips = {}, [], [], []
-        for hop, begin, arrive, slot_end in self.plan:
+        for i, (hop, begin, arrive, slot_end) in enumerate(self.plan):
             if t < begin:
                 continue
             color = hop.get("color", "teal")
             holding = t < slot_end or slot_end == self.plan[-1][3]  # the last label stays up until the cut
+            label = hop.get("label") if holding else None
             if "node" in hop:
                 lit[hop["node"]] = color
-                pulses.append((hop["node"], color, t - begin))
-                if hop.get("label") and holding:
-                    n = self.nodes[hop["node"]]
-                    chips.append((hop["label"], color, n["cx"], n["cy"] - NODE_H / 2 - 42))
+                if t - begin < PULSE_SEC:
+                    pulses.append((hop["node"], color, t - begin))
+                if label:
+                    chips.append((label, color, *self.chip_tracks[i][0](0.0)))
                 continue
-            a, b = self._ends(hop["from"], hop["to"])
             p = min((t - begin) / max(arrive - begin, 1e-6), 1.0)
             ease = p * p * (3 - 2 * p)
-            along = lambda f: (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
             if p < 1:
-                packets.append((color, along, ease))
+                packets.append((color, hop["from"], hop["to"], ease))
             else:
                 lit[hop["to"]] = color
-                pulses.append((hop["to"], color, t - arrive))
-            if hop.get("label") and holding:
-                # Kept to the middle of the path so it doesn't cover the node it left or is heading to.
-                x, y = along(min(max(ease, 0.3), 0.7))
-                chips.append((hop["label"], color, x, y - 58))
+                if t - arrive < PULSE_SEC:
+                    pulses.append((hop["to"], color, t - arrive))
+            if label:
+                point, lo, hi = self.chip_tracks[i]
+                chips.append((label, color, *point(min(max(ease, lo), hi))))
 
+        state = (tuple(lit.items()), tuple(pulses), tuple(packets), tuple(chips))
+        if state == self.last[0]:
+            return self.last[1]  # nothing moved since the previous frame
+
+        img = self._layer(lit).copy()
         d = ImageDraw.Draw(img, "RGBA")
-        for color, along, ease in packets:
+        for color, src, dst, ease in packets:
+            along = self._path(src, dst)
             d.line([along(max(ease - 0.28, 0)), along(ease)], fill=(*COLORS[color], 210), width=10)
 
         for node_id, color, age in pulses:
-            if age < PULSE_SEC:
-                n, k = self.nodes[node_id], age / PULSE_SEC
-                grow = 8 + 52 * k
-                d.rounded_rectangle([n["cx"] - n["w"] / 2 - grow, n["cy"] - NODE_H / 2 - grow,
-                                     n["cx"] + n["w"] / 2 + grow, n["cy"] + NODE_H / 2 + grow],
-                                    28 + grow, outline=(*COLORS[color], round(220 * (1 - k))), width=6)
+            n, k = self.nodes[node_id], age / PULSE_SEC
+            grow = 8 + 52 * k
+            d.rounded_rectangle([n["cx"] - n["w"] / 2 - grow, n["cy"] - NODE_H / 2 - grow,
+                                 n["cx"] + n["w"] / 2 + grow, n["cy"] + NODE_H / 2 + grow],
+                                28 + grow, outline=(*COLORS[color], round(220 * (1 - k))), width=6)
 
-        for node_id, n in self.nodes.items():
-            sprite = self.idle[node_id]
-            if node_id in lit:
-                key = (node_id, lit[node_id])
-                if key not in self.cache:
-                    self.cache[key] = self._node_sprite(n, COLORS[lit[node_id]], lit=True)
-                sprite = self.cache[key]
-            self._stamp(img, sprite, n["cx"], n["cy"])
-
-        for color, along, ease in packets:
-            self._stamp(img, self.dots[color], *along(ease))
+        for color, src, dst, ease in packets:
+            self._stamp(img, self.dots[color], *self._path(src, dst)(ease))
         for text, color, x, y in chips:
-            chip = self._chip(text, color)
-            x = min(max(x, chip.width / 2 + 24), W - chip.width / 2 - 24)
-            self._stamp(img, chip, x, y)
-        return img.convert("RGB")
+            self._stamp(img, self._chip(text, color), x, y)
+        self.last = (state, img)
+        return img
